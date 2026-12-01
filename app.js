@@ -1,58 +1,83 @@
-const $=s=>document.querySelector(s), view=$("#view");
-let config, nick="", answers={}, step=0, secretInputs=["","",""], feedback={rating:0,like:"",improve:"",ideas:""};
-const evaluated=[1,2,3,4,5,8,9,10];
-const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-async function api(url,opts={}){const r=await fetch(url,{headers:{"Content-Type":"application/json"},...opts});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Ошибка запроса");return d}
-function show(html){view.innerHTML=html;view.classList.remove("hidden");$("#home").classList.add("hidden");window.scrollTo({top:0,behavior:"smooth"})}
-function home(){view.classList.add("hidden");$("#home").classList.remove("hidden")}
-function field(label,id,placeholder="",value=""){return `<label class="field">${label}<input id="${id}" maxlength="24" placeholder="${placeholder}" value="${esc(value)}"></label>`}
-async function start(){try{config=await api("/api/config");show(`<div class="eyebrow">ПЕРЕД СТАРТОМ</div><h2>Как тебя называть?</h2><p class="muted">Используй никнейм или псевдоним. Настоящее имя и контакты не нужны.</p>${field("Твой никнейм","nickname","Например, Искатель знаний")}<p class="hint small">Никнейм не подтверждает личность: другой участник может выбрать такой же.</p><button class="primary" id="go">Начать</button> <button class="secondary" id="cancel">Назад</button>`);$("#go").onclick=async()=>{nick=$("#nickname").value.trim();if(nick.length<2)return alert("Введи минимум 2 символа.");try{await api("/api/start",{method:"POST",body:JSON.stringify({nickname:nick})});answers={};step=0;secretInputs=["","",""];renderQuestion()}catch(e){alert(e.message)}};$("#cancel").onclick=home}catch(e){alert(e.message)}}
-function renderQuestion(){const q=config.questions[step],progress=Math.round((step+1)/12*100);let body="";
-if(q.image)body+=`<img class="quizphoto" src="${q.image}" alt="Фотография окна школьного кабинета" onclick="window.open(this.src,'_blank')">`;
-if(q.type==="text")body+=`<label class="field">Твой ответ<textarea id="free" maxlength="2000" placeholder="Напиши ответ...">${esc(answers[6]||"")}</textarea></label>`;
-else if(q.type==="vote")body+=q.options.map(o=>`<label class="option"><input type="radio" name="answer" value="${esc(o)}" ${answers[7]===o?"checked":""}><span>${esc(o)}</span></label>`).join("");
-else if(q.type==="secrets")body+=`<p class="muted small">Введи найденные слова. Можно заполнить только те поля, для которых нашёл подсказку.</p>`+secretInputs.map((v,i)=>`<label class="field">Секретное слово ${i+1}<input class="secret" data-i="${i}" value="${esc(v)}" placeholder="Введи найденное слово" autocomplete="off"></label>`).join("");
-else if(q.type==="feedback")body+=`<label class="field">Оценка от 1 до 10<select id="rating"><option value="">Выбери оценку</option>${Array.from({length:10},(_,i)=>`<option value="${i+1}" ${feedback.rating===i+1?"selected":""}>${i+1}</option>`).join("")}</select></label><label class="field">Что понравилось?<textarea id="like">${esc(feedback.like)}</textarea></label><label class="field">Что можно улучшить?<textarea id="improve">${esc(feedback.improve)}</textarea></label><label class="field">Идеи для следующих мероприятий<textarea id="ideas">${esc(feedback.ideas)}</textarea></label>`;
-else body+=q.options.map((o,i)=>`<label class="option"><input type="radio" name="answer" value="${i}" ${String(answers[q.id])===String(i)?"checked":""}><span>${esc(o)}</span></label>`).join("");
-show(`<div class="qmeta">ВОПРОС ${step+1} ИЗ 12</div><div class="progress"><span style="width:${progress}%"></span></div><h2>${esc(q.title)}</h2><p>${esc(q.text)}</p>${body}<div class="quiznav"><button class="secondary" id="prev" ${step===0?"disabled":""}>Назад</button><button class="primary" id="next">${step===11?"Завершить":"Далее"}</button></div><p class="hint small">Прогресс сохраняется автоматически на сервере.</p>`);
-$("#prev").onclick=()=>{capture();step--;renderQuestion()};
-$("#next").onclick=async()=>{capture();if(step===11){if(!confirm("Завершить викторину и отправить ответы?"))return;finish()}else{step++;renderQuestion()}};
-document.querySelectorAll(".secret").forEach(el=>el.addEventListener("input",()=>secretInputs[Number(el.dataset.i)]=el.value));
-}
-function capture(){const q=config.questions[step];if(evaluated.includes(q.id)){const v=document.querySelector('input[name="answer"]:checked');if(v)answers[q.id]=v.value}
-if(q.id===6)answers[6]=$("#free").value;
-if(q.id===7){const v=document.querySelector('input[name="answer"]:checked');if(v){answers[7]=v.value;api("/api/vote",{method:"POST",body:JSON.stringify({choice:v.value})}).catch(()=>{})}}
-if(q.id===11)secretInputs=[...document.querySelectorAll(".secret")].map(x=>x.value);
-if(q.id===12)feedback={rating:Number($("#rating").value),like:$("#like").value,improve:$("#improve").value,ideas:$("#ideas").value};
-api("/api/progress",{method:"POST",body:JSON.stringify({answers:{...answers,__secrets:secretInputs}})}).catch(()=>{});
-}
-async function finish(){try{const d=await api("/api/finish",{method:"POST",body:JSON.stringify({answers,secrets:secretInputs,feedback})});renderResult(d)}catch(e){alert(e.message)}}
-function renderResult(d){const medal=["Новичок","Знакомый со школой","Знаток школы","Эксперт","Легенда школы"].indexOf(d.title);const icons=["🌱","📘","🎓","🏅","👑"];show(`<div class="eyebrow">ТВОЙ РЕЗУЛЬТАТ</div><h2>Викторина завершена!</h2><div class="titlebox"><div class="medal">${icons[medal]}</div><div class="small">ТВОЙ ТИТУЛ</div><h2>${esc(d.title)}</h2><p>${d.title==="Легенда школы"?"Ты правильно ответил(а) на все вопросы!": "Продолжай узнавать историю и жизнь своей школы."}</p></div><div class="statgrid"><div class="stat"><strong>${d.score}/8</strong><span>Правильных ответов</span></div><div class="stat"><strong>${d.percent}%</strong><span>Знание школы</span></div><div class="stat"><strong>${d.secretCount}/3</strong><span>Секретных слов</span></div><div class="stat"><strong>${d.contestScore}/110</strong><span>Конкурсные баллы</span></div><div class="stat"><strong>${d.best}%</strong><span>Твой лучший результат</span></div><div class="stat"><strong>${d.attempts}</strong><span>Всего попыток</span></div></div><h3>Достижения</h3>${d.achievements.map(a=>`<span class="tag">✦ ${esc(a)}</span>`).join("")||"Пока нет дополнительных достижений"}<div class="actions"><button class="primary" id="again">Пройти ещё раз</button><button class="secondary" id="leaders">Таблица лидеров</button><button class="secondary" id="mine">Мои достижения</button><button class="textbtn" id="tohome">На главную</button></div>`);$("#again").onclick=start;$("#leaders").onclick=leaders;$("#mine").onclick=myResults;$("#tohome").onclick=home}
-async function leaders(){try{const d=await api("/api/leaderboard");show(`<h2>Зал славы нашей школы</h2><p class="muted">Лучший процент каждого никнейма. Никнеймы не подтверждают личность участников.</p><div class="tabs"><button class="secondary" id="knowledgeTab">Знатоки школы</button><button class="secondary" id="secretTab">Охотники за секретами</button></div><div id="leaderList"></div><button class="textbtn" id="backHome">На главную</button>`);const draw=which=>{const rows=which?d.secrets:d.knowledge;$("#leaderList").innerHTML=rows.length?`<div class="cards">${rows.map((r,i)=>`<div class="leader"><div><strong>${i+1}. ${esc(r.nickname)}</strong><span class="muted small">${which?`${r.secrets} секретных слова · ${r.attempts} попыток`: `${esc(r.title)} · ${r.attempts} попыток`}</span></div><div class="right"><strong>${which?r.points+" баллов":r.best+"%"}</strong></div></div>`).join("")}</div>`:"<p class='muted'>Пока нет завершённых попыток.</p>"};draw(false);$("#knowledgeTab").onclick=()=>draw(false);$("#secretTab").onclick=()=>draw(true);$("#backHome").onclick=home}catch(e){alert(e.message)}}
-async function myResults(){try{const d=await api("/api/my");show(`<h2>Мои достижения и попытки</h2><p class="muted">${esc(d.nickname||"В этой сессии ещё нет участника")}</p>${d.attempts?.length?`<div class="cards">${d.attempts.map((a,i)=>`<div class="leader"><div><strong>Попытка ${d.attempts.length-i}</strong><span class="muted small">${new Date(a.created_at).toLocaleString("ru-RU")}</span></div><div class="right"><strong>${a.completed?a.percent+"%":"Не завершена"}</strong><span class="small muted">${a.contest_score} баллов</span></div></div>`).join("")}</div>`:"<p>Здесь появятся твои результаты после прохождения.</p>"}<button class="secondary" id="homeback">На главную</button>`);$("#homeback").onclick=home}catch(e){alert(e.message)}}
-function rules(){show(`<h2>Правила викторины</h2><ul><li>В викторине 12 заданий, из них 8 влияют на основной процент знаний.</li><li>Вопросы о воспоминаниях, голосовании и обратной связи не оцениваются.</li><li>За каждый правильный ответ начисляется 1 балл, максимум — 8.</li><li>Три секретных слова дают до 30 дополнительных конкурсных баллов.</li><li>Основной результат и конкурсный рейтинг считаются отдельно.</li><li>Проходить викторину можно повторно.</li></ul><button class="secondary" id="homeback">Понятно</button>`);$("#homeback").onclick=home}
-$("#startBtn").onclick=start;$("#leadersBtn").onclick=leaders;$("#myBtn").onclick=myResults;$("#rulesBtn").onclick=rules;
+const $ = s => document.querySelector(s);
+const home = $("#home"), view = $("#view");
 
-$("#adminOpen").onclick=adminLogin;
-async function adminLogin(){try{const s=await api("/api/admin/check");if(s.authenticated)return adminPanel();show(`<h2>Вход администратора</h2><p class="muted">Доступ только для организатора.</p><label class="field">Пароль администратора<input type="password" id="adminPass" autocomplete="current-password"></label><button class="primary" id="adminEnter">Войти</button> <button class="secondary" id="adminCancel">Назад</button>`);$("#adminEnter").onclick=async()=>{try{await api("/api/admin/login",{method:"POST",body:JSON.stringify({password:$("#adminPass").value})});adminPanel()}catch(e){alert(e.message)}};$("#adminCancel").onclick=home}catch(e){alert(e.message)}}
-async function adminPanel(){try{const [s,a,q]=await Promise.all([api("/api/admin/stats"),api("/api/admin/attempts"),api("/api/admin/questions")]);window.adminData={s,a,q};show(`<div class="eyebrow">ОРГАНИЗАТОР</div><h2>Панель администратора</h2><div class="statgrid">${[["Прохождений",s.totals.completed||0],["Уникальных никнеймов",s.totals.users||0],["Средний результат",Math.round(s.totals.avg||0)+"%"],["Результатов 100%",s.totals.perfect||0],["Найдено секретов",s.secretTotal],["Повторные участники",s.repeat]].map(x=>`<div class="stat"><strong>${x[1]}</strong><span>${x[0]}</span></div>`).join("")}</div><div class="tabs"><button class="secondary" id="statsTab">Статистика</button><button class="secondary" id="attemptTab">Попытки</button><button class="secondary" id="editTab">Вопросы</button><button class="secondary" id="exportBtn">Экспорт CSV</button></div><div id="adminContent"></div><div class="actions"><button class="danger" id="resetBtn">Сбросить результаты</button><button class="secondary" id="logoutBtn">Выйти</button></div>`);$("#statsTab").onclick=()=>adminStats(s);$("#attemptTab").onclick=()=>adminAttempts(a);$("#editTab").onclick=()=>adminQuestions(q);$("#exportBtn").onclick=()=>location.href="/api/admin/export";$("#resetBtn").onclick=async()=>{const v=prompt('Для подтверждения введи: УДАЛИТЬ ВСЕ РЕЗУЛЬТАТЫ');if(v!=="УДАЛИТЬ ВСЕ РЕЗУЛЬТАТЫ")return;try{await api("/api/admin/reset",{method:"POST",body:JSON.stringify({confirm:v})});adminPanel()}catch(e){alert(e.message)}};$("#logoutBtn").onclick=async()=>{await api("/api/admin/logout",{method:"POST"});home()};adminStats(s)}catch(e){alert(e.message);home()}}
-function adminStats(s){$("#adminContent").innerHTML=`<h3>Сложность оцениваемых вопросов</h3>${s.questionStats.map(q=>`<div class="adminblock"><strong>№${q.id}. ${esc(q.text)}</strong><p class="small muted">Правильно: ${q.right} · Неправильно: ${q.wrong} · ${q.rate}%</p><div class="bar"><span style="width:${q.rate}%"></span></div><p class="small">Ошибочные варианты: ${esc(JSON.stringify(q.wrongOptions))}</p></div>`).join("")}<div class="adminblock"><h3>Голосование по классам</h3>${s.votes.map(v=>`<p>${esc(v.class_choice)} — ${v.n} голосов</p>`).join("")||"Голосов пока нет"}</div><div class="adminblock"><h3>Распределение титулов</h3>${s.titles.map(t=>`<p>${["Новичок","Знакомый со школой","Знаток школы","Эксперт","Легенда школы"][t.score<=2?0:t.score<=4?1:t.score<=6?2:t.score===7?3:4]} — ${t.n}</p>`).join("")}</div>`}
-function adminAttempts(rows){$("#adminContent").innerHTML=`<h3>Все попытки</h3><label class="field">Поиск по никнейму<input id="searchNick" placeholder="Начни вводить никнейм"></label><div id="attemptRows"></div>`;const draw=q=>{const list=rows.filter(r=>r.nickname.toLowerCase().includes(q.toLowerCase()));$("#attemptRows").innerHTML=list.map(r=>`<details class="adminblock"><summary><b>${esc(r.nickname)}</b> · ${r.completed?r.percent+"%":"не завершена"} · ${new Date(r.created_at).toLocaleString("ru-RU")}</summary><p>Баллы: ${r.score}/8 · Секреты: ${r.secret_count}/3 · Конкурс: ${r.contest_score}/110</p><p>Ответы: ${esc(JSON.stringify(r.answers))}</p><p>Воспоминание: ${esc(r.free_answer)}</p><p>Оценка: ${r.feedback_rating||"—"} · Понравилось: ${esc(r.feedback_like)} · Улучшить: ${esc(r.feedback_improve)} · Идеи: ${esc(r.feedback_ideas)}</p></details>`).join("")||"Ничего не найдено"};draw("");$("#searchNick").oninput=e=>draw(e.target.value)}
-function adminQuestions(data){let qs=data.questions;$("#adminContent").innerHTML=`<h3>Редактирование вопросов</h3><p class="notice">Правильные ответы применяются только к будущим попыткам. Старые результаты автоматически не пересчитываются. Сохраняй исходные ID и типы заданий.</p><div id="qEditor"></div><div class="adminblock"><h3>Секретные слова</h3>${data.secrets.map((s,i)=>`<label class="field">Слово ${i+1}<input class="secretEdit" value="${esc(s)}"></label>`).join("")}</div><button class="primary" id="saveQs">Сохранить изменения</button>`;$("#qEditor").innerHTML=qs.map((q,i)=>`<details class="adminblock" ${i===0?"open":""}><summary>№${q.id}. ${esc(q.title)}</summary><label class="field">Название<input data-i="${i}" data-k="title" value="${esc(q.title)}"></label><label class="field">Текст<textarea data-i="${i}" data-k="text">${esc(q.text)}</textarea></label>${q.options?q.options.map((o,j)=>`<label class="field">Вариант ${j+1}<input data-i="${i}" data-opt="${j}" value="${esc(o)}"></label>`).join("")+`<label class="field">Индекс правильного ответа (начиная с 0)<input type="number" min="0" max="${q.options.length-1}" data-i="${i}" data-k="correct" value="${q.correct}"></label>`:""}</details>`).join("");$("#saveQs").onclick=async()=>{document.querySelectorAll("[data-k]").forEach(el=>{let q=qs[Number(el.dataset.i)];q[el.dataset.k]=el.dataset.k==="correct"?Number(el.value):el.value});document.querySelectorAll("[data-opt]").forEach(el=>qs[Number(el.dataset.i)].options[Number(el.dataset.opt)]=el.value);const secrets=[...document.querySelectorAll(".secretEdit")].map(x=>x.value.trim());try{await api("/api/admin/questions",{method:"PUT",body:JSON.stringify({questions:qs,secrets})});alert("Изменения сохранены.")}catch(e){alert(e.message)}}}
-if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
+const questions = [
+ {id:1,title:"История школы",text:"В каком году была открыта наша школа?",options:["1958 год","1965 год","1967–1968 год","1970 год"],correct:2},
+ {id:2,title:"Название школы",text:"В честь кого названа наша школа?",options:["Семёна Васильевича Пенькова","Василия Семёновича Пенькова","Сергея Васильевича Пенькова","Александра Семёновича Пенькова"],correct:0},
+ {id:3,title:"Угадай кабинет по фотографии",text:"Из какого кабинета сделана эта фотография?",options:["Кабинет физкультуры","Кабинет физики","Кабинет химии","Коридор","Раздевалка","Коворкинг"],correct:2,image:"school-window.jpg"},
+ {id:4,title:"Количество кабинетов",text:"Сколько учебных кабинетов находится в нашей школе?",options:["10","12","14","16"],correct:2},
+ {id:5,title:"Количество учителей",text:"Сколько учителей работает в нашей школе?",options:["10","11","12","14"],correct:2},
+ {id:6,title:"Школьные воспоминания",text:"Какой класс за всё время обучения в школе тебе запомнился больше всего и почему?",type:"text"},
+ {id:7,title:"Голосование",text:"Какой класс сейчас самый дружный и активный?",options:["7 класс","8 класс","9 класс","10 класс","11 класс"],type:"vote"},
+ {id:8,title:"Самый опытный учитель",text:"Кто из учителей работает в нашей школе дольше всех?",options:["Просветова Елена Викторовна","Калинин Александр Алексеевич","Николаева Татьяна Васильевна","Животворева Светлана Петровна"],correct:2},
+ {id:9,title:"Найди выдумку",text:"Какой из перечисленных фактов о нашей школе является выдуманным?",options:["Наша школа находится на месте бывшей церкви.","Окно в раздевалке регулярно разбивается.","Всех мужчин-учителей нашей школы зовут Александр.","В один год в школе обучалось 1000 человек."],correct:3},
+ {id:10,title:"История школьных предметов",text:"Какой из этих предметов раньше не преподавали в нашей школе?",options:["Православие","Черчение","Астрономия","Такого предмета не было — все перечисленные предметы преподавались."],correct:3},
+ {id:11,title:"Охота за секретами",text:"Найди три спрятанных в школе слова и введи их. Каждое найденное слово даёт 10 дополнительных конкурсных баллов.",type:"secrets"},
+ {id:12,title:"Обратная связь",text:"Оцени викторину и поделись впечатлениями.",type:"feedback"}
+];
+const evaluated = [1,2,3,4,5,8,9,10];
+const secretAnswers = ["КММ11РУС","ПЕВ11МАТ","ЛАС11ХИМ"];
+let answers = {}, step = 0, secrets = ["","",""], feedback = {rating:"",like:"",improve:"",ideas:""};
 
-async function restoreDraft(){
- try{
-  const d=await api("/api/resume");
-  if(!d.attempt)return;
-  if(confirm(`Найдена незавершённая попытка под никнеймом «${d.attempt.nickname}». Продолжить?`)){
-   config=await api("/api/config");nick=d.attempt.nickname;answers=d.attempt.answers||{};
-   secretInputs=answers.__secrets||["","",""];
-   const sequence=config.questions.map(q=>q.id);
-   const next=sequence.findIndex(id=>id!==11 && (evaluated.includes(id)||id===6||id===7) && answers[id]===undefined);
-   step=next<0?10:next;
-   renderQuestion();
-  }
- }catch(e){}
+const esc = s => String(s ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function show(html){view.innerHTML=html;view.classList.remove("hidden");home.classList.add("hidden");window.scrollTo({top:0,behavior:"smooth"});}
+function goHome(){view.classList.add("hidden");home.classList.remove("hidden");window.scrollTo({top:0,behavior:"smooth"});}
+function rules(){
+ show(`<div class="eyebrow">ПЕРЕД СТАРТОМ</div><h2>Правила викторины</h2>
+ <ul><li>Викторина состоит из 12 заданий.</li><li>8 вопросов влияют на основной результат — за каждый правильный ответ начисляется 1 балл.</li><li>Задания о воспоминаниях, голосовании и обратной связи не оцениваются.</li><li>Три секретных слова дают до 30 дополнительных конкурсных баллов.</li><li>Основной результат — максимум 8 баллов. Конкурсные баллы — максимум 110.</li><li>Можно проходить викторину повторно. Результаты не сохраняются и доступны только до закрытия/обновления страницы.</li></ul>
+ <button class="primary" id="ruleStart">Начать</button> <button class="secondary" id="backHome">Назад</button>`);
+ $("#ruleStart").onclick=start; $("#backHome").onclick=goHome;
 }
-window.addEventListener("load",restoreDraft);
+function start(){answers={};step=0;secrets=["","",""];feedback={rating:"",like:"",improve:"",ideas:""};render();}
+function capture(){
+ const q=questions[step];
+ if(evaluated.includes(q.id)){const v=document.querySelector('input[name="answer"]:checked');if(v)answers[q.id]=Number(v.value);}
+ if(q.id===6)answers[6]=$("#freeAnswer").value;
+ if(q.id===7){const v=document.querySelector('input[name="answer"]:checked');if(v)answers[7]=v.value;}
+ if(q.id===11)secrets=[...document.querySelectorAll(".secret")].map(x=>x.value.trim());
+ if(q.id===12)feedback={rating:$("#rating").value,like:$("#like").value,improve:$("#improve").value,ideas:$("#ideas").value};
+}
+function render(){
+ const q=questions[step], progress=Math.round((step+1)/questions.length*100);
+ let body="";
+ if(q.image)body+=`<img class="quizphoto" src="${q.image}" alt="Фотография окна школьного кабинета">`;
+ if(q.type==="text")body+=`<label class="field">Твой ответ<textarea id="freeAnswer" maxlength="2000" placeholder="Напиши ответ...">${esc(answers[6]||"")}</textarea></label>`;
+ else if(q.type==="secrets")body+=`<p class="muted small">Введи найденные слова. Можно заполнить только те поля, для которых нашёл подсказку.</p>`+secrets.map((v,i)=>`<label class="field">Секретное слово ${i+1}<input class="secret" data-i="${i}" value="${esc(v)}" placeholder="Введи найденное слово" autocomplete="off"></label>`).join("");
+ else if(q.type==="feedback")body+=`<label class="field">Оценка от 1 до 10<select id="rating"><option value="">Выбери оценку</option>${Array.from({length:10},(_,i)=>`<option value="${i+1}" ${feedback.rating==i+1?"selected":""}>${i+1}</option>`).join("")}</select></label><label class="field">Что понравилось?<textarea id="like">${esc(feedback.like)}</textarea></label><label class="field">Что можно улучшить?<textarea id="improve">${esc(feedback.improve)}</textarea></label><label class="field">Идеи для следующих мероприятий<textarea id="ideas">${esc(feedback.ideas)}</textarea></label>`;
+ else body+=q.options.map((o,i)=>`<label class="option"><input type="radio" name="answer" value="${i}" ${String(answers[q.id])===String(i)?"checked":""}><span>${esc(o)}</span></label>`).join("");
+ show(`<div class="qmeta">ЗАДАНИЕ ${step+1} ИЗ 12</div><div class="progress"><span style="width:${progress}%"></span></div><h2>${esc(q.title)}</h2><p>${esc(q.text)}</p>${body}<div class="quiznav"><button class="secondary" id="prev" ${step===0?"disabled":""}>Назад</button><button class="primary" id="next">${step===11?"Завершить":"Далее"}</button></div>`);
+ $("#prev").onclick=()=>{capture();step--;render();};
+ $("#next").onclick=()=>{capture();if(step===11)finish();else{step++;render();}};
+ document.querySelectorAll(".secret").forEach(el=>el.addEventListener("input",()=>secrets[Number(el.dataset.i)]=el.value));
+}
+function finish(){
+ const score=evaluated.reduce((n,id)=>n+(answers[id]===questions[id-1].correct?1:0),0);
+ const normalizeSecret = s => String(s || "").toLocaleUpperCase("ru-RU").replace(/[\s-]/g, "");
+ const found=secrets.filter((s,i)=>normalizeSecret(s)===secretAnswers[i]).length;
+ const contest=score*10+found*10;
+ let title,icon;
+ if(score<=2){title="Новичок";icon="🌱";}
+ else if(score<=4){title="Знакомый со школой";icon="📘";}
+ else if(score<=6){title="Знаток школы";icon="🎓";}
+ else if(score===7){title="Эксперт";icon="🏅";}
+ else{title="Легенда школы";icon="👑";}
+ const achievements=[];
+ if(score===8)achievements.push("Без единой ошибки");
+ if(found>=1)achievements.push("Искатель секретов");
+ if(found===2)achievements.push("Следопыт");
+ if(found===3)achievements.push("Мастер секретов");
+ if(score>=6&&found===3)achievements.push("Гордость школы");
+ show(`<div class="eyebrow">ТВОЙ РЕЗУЛЬТАТ</div><h2>Викторина завершена!</h2>
+ <div class="titlebox"><div class="medal">${icon}</div><div class="small">ТВОЙ ТИТУЛ</div><h2>${title}</h2><p>${title==="Легенда школы"?"Ты правильно ответил(а) на все оцениваемые вопросы!":"Продолжай узнавать историю и жизнь своей школы."}</p></div>
+ <div class="statgrid"><div class="stat"><strong>${score}/8</strong><span>Правильных ответов</span></div><div class="stat"><strong>${Math.round(score/8*100)}%</strong><span>Знание школы</span></div><div class="stat"><strong>${found}/3</strong><span>Секретных слов</span></div><div class="stat"><strong>${contest}/110</strong><span>Конкурсные баллы</span></div></div>
+ <h3>Достижения</h3>${achievements.length?achievements.map(a=>`<span class="tag">✦ ${a}</span>`).join(""):"<p class='muted'>Пока нет дополнительных достижений. Попробуй ещё раз!</p>"}
+ <div class="actions"><button class="primary" id="again">Пройти ещё раз</button><button class="secondary" id="review">Посмотреть ответы</button><button class="textbtn" id="homeBtn">На главную</button></div>
+ <p class="small muted note">Результат показан только на этом устройстве. Он не отправляется организаторам и исчезнет после обновления или закрытия страницы.</p>`);
+ $("#again").onclick=start;$("#homeBtn").onclick=goHome;$("#review").onclick=review;
+}
+function review(){
+ const rows=evaluated.map(id=>{const q=questions[id-1], user=answers[id], ok=user===q.correct;return `<div class="reviewrow"><strong>${id}. ${q.title}</strong><p class="${ok?"success":"wrong"}">${ok?"Верно":"Неверно"} · Правильный ответ: ${esc(q.options[q.correct])}</p></div>`;}).join("");
+ show(`<h2>Разбор ответов</h2>${rows}<button class="primary" id="again">Пройти ещё раз</button> <button class="secondary" id="homeBtn">На главную</button>`);
+ $("#again").onclick=start;$("#homeBtn").onclick=goHome;
+}
+$("#startBtn").onclick=start;$("#rulesBtn").onclick=rules;
